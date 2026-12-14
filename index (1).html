@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chat Kita</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px system-ui,sans-serif;max-width:600px;margin:auto;padding:10px;display:flex;flex-direction:column;height:92vh}
+input,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #888}
+.row{display:flex;gap:6px}.row input{flex:1;min-width:0}
+#list{flex:1;overflow-y:auto;margin:8px 0;padding:6px;overflow-wrap:anywhere;background:#8881;border-radius:8px}
+.m{width:fit-content;max-width:82%;margin:6px 0;padding:8px 10px;border-radius:12px;background:Canvas;border:1px solid #8884}
+.m.me{margin-left:auto;background:#d9fdd3;color:#111}
+.m small{display:block;color:#0a7c6a;font-weight:600}
+.m img,.m video,.m audio{display:block;max-width:100%}
+button{background:#0a7c6a;color:#fff;border:0}button:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<div class="row"><input id="nama" placeholder="Nama"><input id="room" placeholder="Kode ruang"></div>
+<div class="row"><button id="host">Jadi host</button><button id="masuk">Gabung</button><button id="salin">Salin undangan</button></div>
+<div id="info">Isi nama dan kode ruang.</div>
+<div id="list"></div>
+<div class="row"><button id="lampir" disabled>📎</button><button id="rekam" disabled>🎤</button><input id="file" type="file" hidden><input id="pesan" placeholder="Tulis pesan" maxlength="500"><button id="kirim" disabled>Kirim</button></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let peer,rec,sambungan=[],jadiHost=false;
+const saya=Math.random().toString(36).slice(2),MAKS=10*1024*1024;
+const info=t=>$('info').textContent=t;
+const aktif=v=>['kirim','lampir','rekam'].forEach(i=>$(i).disabled=!v);
+function gelembung(m,isi){
+  const d=document.createElement('div'),h=document.createElement('small');
+  d.className='m'+(m.s===saya?' me':'');h.textContent=m.n;
+  d.append(h,isi);$('list').append(d);$('list').scrollTop=1e9;
+}
+function media(m){
+  const aman=/^(image\/(jpeg|png|gif|webp)|video\/|audio\/)/.test(m.tipe),u=m.d;
+  const url=URL.createObjectURL(new Blob([u],{type:aman?m.tipe:'application/octet-stream'}));
+  const jenis=aman?m.tipe.split('/')[0]:'file';
+  const box=document.createElement('div'),a=document.createElement('a');
+  if(jenis!=='file'){const e=document.createElement(jenis==='image'?'img':jenis);e.src=url;e.controls=true;box.append(e)}
+  a.href=url;a.download=m.nama;a.textContent='⬇ '+m.nama;box.append(a);
+  return box;
+}
+function tampilkan(m){
+  if(typeof m.x==='string'){const p=document.createElement('span');p.textContent=m.x;gelembung(m,p)}
+  else if(m.d&&m.d.byteLength<=MAKS&&typeof m.tipe==='string')gelembung(m,media(m));
+}
+function sebar(m,asal){sambungan.forEach(c=>{if(c!==asal&&c.open)c.send(m)})}
+function kirimData(o){const m={s:saya,n:$('nama').value.trim(),...o};tampilkan(m);sebar(m)}
+async function kirimBerkas(blob,nama){
+  if(blob.size>MAKS){info('Terlalu besar. Maksimal 10 MB.');return}
+  kirimData({nama,tipe:blob.type,d:await blob.arrayBuffer()});
+}
+async function kecilkan(f){
+  if(!/^image\/(jpeg|png|webp)$/.test(f.type))return f;
+  try{
+    const g=await createImageBitmap(f),k=Math.min(1,1280/Math.max(g.width,g.height)),c=document.createElement('canvas');
+    c.width=g.width*k;c.height=g.height*k;c.getContext('2d').drawImage(g,0,0,c.width,c.height);
+    return await new Promise(ok=>c.toBlob(b=>ok(b||f),'image/jpeg',.75));
+  }catch(e){return f}
+}
+const acak=()=>Array.from(crypto.getRandomValues(new Uint8Array(10)),b=>'abcdefghjkmnpqrstuvwxyz23456789'[b%31]).join('');
+function pasang(c){
+  c.on('open',()=>{if(!sambungan.includes(c))sambungan.push(c);aktif(true);info(jadiHost?'Teman terhubung: '+sambungan.length:'Terhubung ke host.')});
+  c.on('data',m=>{try{tampilkan(m);if(jadiHost)sebar(m,c)}catch(e){}});
+  c.on('close',()=>{sambungan=sambungan.filter(x=>x!==c);if(jadiHost)info('Teman terhubung: '+sambungan.length);else{aktif(false);info('Host terputus. Tekan Gabung lagi.')}});
+}
+function mulai(host){
+  const n=$('nama').value.trim();
+  if(host&&!$('room').value.trim())$('room').value=acak();
+  const r=$('room').value.trim().toLowerCase().replace(/[^a-z0-9]/g,'');
+  if(!n||!r){info('Nama dan kode wajib diisi.');return}
+  if(typeof Peer==='undefined'){info('Gagal memuat. Cek internet lalu muat ulang.');return}
+  if(peer)peer.destroy();
+  sambungan=[];jadiHost=host;aktif(false);info('Menghubungkan…');
+  peer=host?new Peer('chatkita-'+r):new Peer();
+  peer.on('open',()=>{
+    if(host){aktif(true);info('Kamu host. Kode: '+r+'. Jangan tutup halaman.')}
+    else pasang(peer.connect('chatkita-'+r,{reliable:true}));
+  });
+  peer.on('connection',c=>{if(jadiHost)pasang(c)});
+  peer.on('error',e=>info(e.type==='unavailable-id'?'Kode sedang dipakai, ganti kode.':e.type==='peer-unavailable'?'Host belum online atau kode salah.':'Gagal terhubung ('+e.type+').'));
+}
+$('host').onclick=()=>mulai(true);
+$('masuk').onclick=()=>mulai(false);
+function kirim(){
+  const x=$('pesan').value.trim();
+  if(!x||$('kirim').disabled)return;
+  kirimData({x});$('pesan').value='';
+}
+$('kirim').onclick=kirim;
+$('pesan').onkeydown=e=>{if(e.key==='Enter')kirim()};
+$('salin').onclick=async()=>{
+  const k=$('room').value.trim();if(!k){info('Buat atau isi kode dulu.');return}
+  const teks=(location.protocol==='https:'?location.href.split('#')[0]+'#'+k+'\n':'')+'Kode ruang: '+k;
+  try{await navigator.clipboard.writeText(teks);info('Undangan disalin.')}catch(e){info(teks)}
+};
+$('room').value=location.hash.slice(1);
+$('lampir').onclick=()=>$('file').click();
+$('file').onchange=async()=>{
+  const f=$('file').files[0];$('file').value='';
+  if(f)kirimBerkas(await kecilkan(f),f.name);
+};
+$('rekam').onclick=async()=>{
+  if(rec){rec.stop();return}
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({audio:true}),bag=[];
+    rec=new MediaRecorder(st,{audioBitsPerSecond:32000});
+    rec.ondataavailable=e=>bag.push(e.data);
+    rec.onstop=()=>{st.getTracks().forEach(t=>t.stop());const tipe=rec.mimeType;rec=null;$('rekam').textContent='🎤';kirimBerkas(new Blob(bag,{type:tipe}),'suara.'+(tipe.includes('mp4')?'m4a':'webm'))};
+    rec.start();$('rekam').textContent='⏹';info('Merekam… tekan ⏹ untuk kirim.');
+  }catch(e){rec=null;info('Mikrofon tidak bisa dipakai. Kirim rekaman lewat 📎.')}
+};
+</script>
+</body>
+</html>
