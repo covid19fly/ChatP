@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ETA</title>
+<style>
+:root{color-scheme:light dark;--bg:#f7f8fb;--panel:#fff;--line:#d9dfea;--text:#172033;--dim:#637089;--accent:#3559c7;--on:#1f9d5b;--err:#d93a40;--off:#a5afc0}
+@media(prefers-color-scheme:dark){:root{--bg:#10192b;--panel:#18243b;--line:#2a3a58;--text:#e6ecf5;--dim:#8a99b4;--accent:#7aa2ff;--on:#2fbf71;--err:#e5484d;--off:#55627a}}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:16px/1.55 system-ui,sans-serif}
+header,#chat,footer{width:100%;max-width:760px;margin:0 auto;padding:10px 16px}
+header summary{cursor:pointer;display:flex;gap:6px;align-items:center;list-style:none}
+header summary b{margin-right:auto;font-size:19px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--off);display:inline-block;flex:none}
+.on{background:var(--on)}.err{background:var(--err)}.busy{animation:b .8s infinite alternate}
+@keyframes b{to{opacity:.25}}
+#list{max-height:40vh;overflow:auto;font-size:13px;color:var(--dim)}
+#list div{display:flex;gap:8px;align-items:baseline;padding:4px 0}
+#chat{flex:1;overflow:auto}
+#hello{text-align:center;margin-top:18vh;font:30px Georgia,serif}
+#hello small{display:block;font:15px system-ui;color:var(--dim)}
+.m{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}
+.me{margin-left:auto;width:fit-content;max-width:85%;background:var(--line);padding:8px 14px;border-radius:16px}
+.m small{display:block;color:var(--dim);font-size:12px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:10px}
+textarea{width:100%;border:0;outline:0;resize:none;background:none;color:inherit;font:inherit}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}
+button,.btn{font:inherit;font-size:14px;border:1px solid var(--line);background:none;color:inherit;border-radius:10px;padding:6px 12px;cursor:pointer}
+#send{margin-left:auto;background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+button:focus-visible,.box:focus-within,summary:focus-visible{outline:2px solid var(--accent)}
+#panels{display:none}
+</style>
+</head>
+<body>
+<header>
+  <details>
+    <summary><b>ETA</b><span id="dots" class="row"></span><span id="count">0/9</span></summary>
+    <div id="list"></div>
+    <div class="row"><button id="weights">Simpan bobot (weights.js)</button></div>
+  </details>
+</header>
+<main id="chat" aria-live="polite">
+  <div id="hello">Apa yang bisa saya bantu?<small>Unggah file agar ETA belajar, lalu bertanya.</small></div>
+</main>
+<footer>
+  <div class="box">
+    <textarea id="q" rows="2" placeholder="Tulis pesan untuk ETA" aria-label="Pesan"></textarea>
+    <div class="row">
+      <label class="btn">Unggah file<input id="file" type="file" multiple accept=".txt,.md,.json,.jsonl,.csv" hidden></label>
+      <label><input id="deep" type="checkbox" checked> Latih Transformer</label>
+      <button id="stop" hidden>Hentikan latihan</button>
+      <button id="send">Kirim</button>
+    </div>
+  </div>
+</footer>
+<div id="panels"></div>
+<script>
+window.ETA={modules:{},register(m){this.modules[m.id]=m}};
+const IDS={perception:"Perception",core:"Transformer Core",learning:"Learning",memory:"Memory",knowledge:"Knowledge",reasoning:"Reasoning",selflearn:"Self-Learning",evolution:"Architecture Evolution",selfeval:"Self-Evaluation"};
+const $=id=>document.getElementById(id),M=ETA.modules,ui={};
+for(const id in IDS){
+  const d=document.createElement("span");d.className="dot";d.title=IDS[id];$("dots").append(d);
+  const r=document.createElement("div");r.innerHTML=`<span class="dot"></span><b>${IDS[id]}</b><span>Belum ada</span>`;$("list").append(r);
+  ui[id]={d,r};
+}
+function status(id,state,msg){
+  const {d,r}=ui[id];d.className=r.firstChild.className="dot "+state;
+  if(msg)r.lastChild.textContent=msg;
+}
+const script=src=>new Promise(ok=>{const s=document.createElement("script");s.src=src;s.onload=()=>ok(true);s.onerror=()=>ok(false);document.body.append(s)});
+function say(text,cls="",from){
+  $("hello").hidden=true;
+  const d=document.createElement("div");d.className="m "+cls;d.textContent=text;
+  if(from){const s=document.createElement("small");s.textContent=from;d.append(s)}
+  $("chat").append(d);$("chat").scrollTop=1e9;return d;
+}
+// Data belajar tersimpan di browser
+const load=k=>{try{return JSON.parse(localStorage.getItem(k))||[]}catch(e){return[]}};
+let blocks=load("eta-corpus-v1"),pairs=[];
+const refresh=()=>{pairs=M.selflearn?M.selflearn.pairsFrom(blocks.join("\n\n")):[]};
+
+// Saringan: rapikan, buang karakter rusak, baris kosong/terlalu panjang, dan duplikat
+function filter(text){
+  const seen=new Set(blocks.map(b=>b.toLowerCase())),out=[];let dup=0,bad=0;
+  text=text.normalize("NFC").replace(/\r/g,"").replace(/[\u0000-\u0008\u000B-\u001F\uFFFD]/g,"");
+  for(const raw of text.split(/\n\s*\n/)){
+    const b=raw.split("\n").map(l=>l.trim()).filter(l=>{const ok=l.length>1&&l.length<2000&&/[\p{L}\p{N}]/u.test(l);if(l&&!ok)bad++;return ok}).join("\n");
+    if(!b)continue;
+    const k=b.toLowerCase();if(seen.has(k)){dup++;continue}
+    seen.add(k);out.push(b);
+  }
+  return{out,dup,bad};
+}
+
+let busy=false;
+async function learn(files){
+  if(busy)return say("Masih belajar, tunggu selesai dulu.");
+  busy=true;
+  const box=say("Membaca file...");let report="";
+  const show=t=>{box.textContent=report+t;$("chat").scrollTop=1e9};
+  const step=async(id,label,fn)=>{
+    if(!M[id])return report+=`✗ ${label}: modul tidak terhubung\n`;
+    status(id,"on busy");show(label+"...");await new Promise(r=>setTimeout(r,30));
+    try{const msg=await fn();report+=`✓ ${label}: ${msg}\n`;status(id,"on")}
+    catch(e){report+=`✗ ${label}: ${e.message}\n`;status(id,"err",e.message)}
+    show("");
+  };
+  try{
+    let text="";for(const f of files)text+=await f.text()+"\n\n";
+    const {out,dup,bad}=filter(text);
+    report=`Tersaring: ${out.length} blok baru, ${dup} duplikat dan ${bad} baris rusak dibuang.\n`;show("");
+    if(!out.length)return;
+    blocks.push(...out);
+    try{localStorage.setItem("eta-corpus-v1",JSON.stringify(blocks))}catch(e){report+="Penyimpanan penuh: data hanya berlaku selama halaman terbuka.\n"}
+    const fresh=out.join("\n\n");refresh();
+    await step("knowledge","Knowledge",()=>`${M.knowledge.extract(fresh).length} fakta diambil`);
+    await step("memory","Memory",()=>{
+      const list=out.slice(-300);
+      for(const b of list)M.memory.add(/^(cara|langkah|untuk )/i.test(b)?"procedural":/^(pengguna|user):/i.test(b)?"episodic":"semantic",b.slice(0,500));
+      return `${list.length} ingatan disimpan`;
+    });
+    await step("selflearn","Self-Learning",async()=>{await M.selflearn.analyze(pairs);return `${pairs.length} pasangan tanya-jawab dianalisis`});
+    await step("evolution","Evolution",async()=>{let last="";await M.evolution.evolveModules(pairs,t=>last=t);return last.split("\n")[0]});
+    if($("deep").checked){
+      $("stop").hidden=false;
+      if(M.perception)status("perception","on busy");
+      await step("learning","Latihan Transformer (bisa lama)",async()=>{
+        await M.learning.train(blocks.join("\n\n").slice(-600000),t=>show("Latihan:\n"+t));
+        return "model diperbarui. Simpan bobot lewat menu ETA di atas";
+      });
+      $("stop").hidden=true;
+      if(M.perception)status("perception","on");
+      if(M.core)status("core","on");
+    }else if(M.perception&&!ETA.activeModel){
+      await step("perception","Tokenizer",()=>(M.perception.train(fresh,1000),`${M.perception.vocabSize()} token`));
+    }
+    await step("selfeval","Self-Evaluation",async()=>`skor ${(await M.selfeval.assess()).overall}`);
+    report+="Selesai.";
+  }catch(e){report+="Gagal: "+e.message}
+  finally{show("");busy=false}
+}
+
+const words=t=>new Set(t.toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]);
+function similar(q){
+  const a=words(q);let best=null,score=0;
+  for(const p of pairs){const b=words(p.q);let n=0;a.forEach(w=>{if(b.has(w))n++});const s=n/(a.size+b.size-n||1);if(s>score){score=s;best=p}}
+  return{best,score};
+}
+function answer(q){
+  const {best,score}=similar(q);
+  if(score>.95)return[best.a,"Data belajar"];
+  const k=M.knowledge&&M.knowledge.ask(q);
+  if(k&&k.answer!=="Belum tentu")return[`${k.answer}. ${k.why}`,"Knowledge"];
+  const r=M.reasoning&&M.reasoning.solve(q);
+  if(r&&r.type!=="Tidak dikenali")return[[...(r.steps||[]),"Jawaban: "+r.answer].join("\n"),"Reasoning"+(r.verified?", sudah diperiksa":", belum terverifikasi")];
+  if(score>=.6)return[best.a,"Data belajar (pertanyaan mirip)"];
+  const mem=M.memory?M.memory.recall(q,1,["semantic","procedural"]):[];
+  if(mem.length)return[mem[0].item.text,"Memory"];
+  const model=ETA.activeModel,tok=M.perception;
+  if(model&&tok){
+    const ids=tok.encode(`Pengguna: ${q}\nETA:`).slice(-Math.max(8,model.cfg.ctx-48));
+    const t=tok.decode(model.generate(ids,48,.7)).split("Pengguna:")[0].trim();
+    if(t)return[t,"Transformer (bisa keliru)"];
+  }
+  return["Saya belum tahu. Unggah file yang membahasnya agar saya bisa belajar.",""];
+}
+function send(){
+  const q=$("q").value.trim();if(!q)return;
+  if(busy)return say("Masih belajar, tunggu selesai dulu.");
+  $("q").value="";say(q,"me");
+  try{const [a,from]=answer(q);say(a,"",from);if(M.memory)M.memory.add("working",q)}
+  catch(e){say("Error: "+e.message)}
+}
+$("send").onclick=send;
+$("q").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}};
+$("file").onchange=async e=>{const f=[...e.target.files];e.target.value="";if(f.length)await learn(f)};
+$("stop").onclick=()=>{const b=document.querySelector("#panels .lstop");if(b)b.click()};
+$("weights").onclick=()=>{
+  if(!ETA.activeModel||!M.learning)return say("Belum ada model terlatih untuk disimpan.");
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([M.learning.exportWeights(ETA.activeModel)],{type:"text/javascript"}));
+  a.download="weights.js";a.click();
+};
+
+(async()=>{
+  $("send").disabled=true;
+  for(const id in IDS){ // berurutan agar ketergantungan antarmodul aman
+    if(!await script(`modules/${id}.js`))continue;
+    if(!M[id])status(id,"err","Tidak memanggil ETA.register()");
+  }
+  await script("modules/weights.js");
+  try{if(M.learning)ETA.restoreMsg=M.learning.restore()}catch(e){status("learning","err",e.message)}
+  if(M.evolution)M.evolution.integrate();
+  if(M.learning){const el=document.createElement("section");$("panels").append(el);M.learning.mount(el)}
+  let n=0;
+  for(const id in IDS){if(!M[id])continue;try{status(id,"on",M[id].test());n++}catch(e){status(id,"err",e.message)}}
+  $("count").textContent=n+"/9";
+  refresh();$("send").disabled=false;
+})();
+</script>
+</body>
+</html>
